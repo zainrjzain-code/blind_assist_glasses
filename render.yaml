@@ -1,0 +1,30 @@
+# Render Blueprint — 100% Free Docker Web Service (NO credit card required!)
+# Uses pure ONNX Runtime (YOLO11s + Pakistani UVH-26 + Offline Piper Urdu TTS) — fits inside 512 MB RAM!
+services:
+  - type: web
+    name: blindassist-cloud
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.render
+    healthCheckPath: /health
+    envVars:
+      - key: BLINDASSIST_CLOUD_MODE
+        value: "1"
+      - key: BLINDASSIST_AI_RUNTIME
+        value: onnx
+      - key: BLINDASSIST_MODEL_ID
+        value: models/onnx/yolo11s_320.onnx
+      - key: BLINDASSIST_SPECIALIST_MODEL
+        value: models/onnx/uvh26_320.onnx
+      - key: BLINDASSIST_IMGSZ
+        value: "320"
+      - key: BLINDASSIST_CONF
+        value: "0.35"
+      - key: BLINDASSIST_DATA_DIR
+        value: /tmp/blindassist_data
+      - key: BLINDASSIST_DEVICE_TOKENS
+        sync: false
+      - key: BLINDASSIST_CLIENT_TOKENS
+        sync: false
+      - key: BLINDASSIST_SIGNING_SECRET
+        generateValue: true

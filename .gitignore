@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+logs/
+tools/
+firmware/esp32_camera/secrets.h
+firmware/esp32_camera/.build/
+firmware/esp32_cam_cloud/secrets.h
+firmware/esp32_cam_cloud/.build/
+mobile/android_app/node_modules/
+mobile/android_app/.expo/
+BlindAssist_v71_Code_Bundle.md

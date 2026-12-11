@@ -1,0 +1,12 @@
+# Ultra-light Zero-PyTorch Cloud Dependencies (fits comfortably inside Render Free 512 MB RAM!)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.9
+websockets>=13.0
+pydantic>=2.9.0
+requests>=2.31.0
+pillow>=10.0.0
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+onnxruntime>=1.19.0
+piper-tts>=1.2.0

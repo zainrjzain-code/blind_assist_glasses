@@ -1,0 +1,120 @@
+{
+  "version": "1.0.0",
+  "description": "Shared REST and WebSocket contracts for BlindAssist ESP32-CAM -> Cloud -> Android Companion App",
+  "auth": {
+    "esp32_header": "X-Device-Token",
+    "mobile_header": "Authorization: Bearer <client_token>",
+    "ws_query_param": "token"
+  },
+  "endpoints": {
+    "register_device": {
+      "method": "POST",
+      "path": "/api/device/register",
+      "request": {
+        "device_id": "esp32-glasses-01",
+        "session_id": "default-session",
+        "firmware_version": "2.0-cloud",
+        "resolution": "VGA",
+        "rssi_dbm": -52
+      },
+      "response": {
+        "status": "registered",
+        "device_id": "esp32-glasses-01",
+        "session_id": "default-session",
+        "server_time": 1765180000.0,
+        "recommended_interval_ms": 1500
+      }
+    },
+    "heartbeat": {
+      "method": "POST",
+      "path": "/api/device/heartbeat",
+      "request": {
+        "device_id": "esp32-glasses-01",
+        "session_id": "default-session",
+        "rssi_dbm": -50,
+        "free_heap_bytes": 185000,
+        "uptime_sec": 320,
+        "battery_pct": null
+      }
+    },
+    "analyze": {
+      "method": "POST",
+      "path": "/api/analyze",
+      "accepts": ["multipart/form-data (field: image)", "image/jpeg raw body"],
+      "headers": {
+        "X-Device-Token": "<device_token>",
+        "X-Device-Id": "esp32-glasses-01",
+        "X-Session-Id": "default-session"
+      },
+      "response": {
+        "status": "ok",
+        "event_id": "evt_...",
+        "session_id": "default-session",
+        "device_id": "esp32-glasses-01",
+        "spoken": true,
+        "priority": 0,
+        "interrupt": true,
+        "roman_urdu": "Ruk jayein, bilkul samne banda hai.",
+        "urdu_tts": "رک جائیں، بالکل سامنے بندہ ہے۔",
+        "audio_id": "aud_...",
+        "audio_url": "/api/audio/aud_...?exp=...&sig=...",
+        "detections_count": 2,
+        "ai_ms": 145.2,
+        "tts_ms": 210.4
+      }
+    },
+    "device_status": {
+      "method": "GET",
+      "path": "/api/device/status?device_id=esp32-glasses-01"
+    },
+    "session_status": {
+      "method": "GET",
+      "path": "/api/session/status?session_id=default-session&since_event_id="
+    },
+    "audio_download": {
+      "method": "GET",
+      "path": "/api/audio/{audio_id}?exp=<unix_ts>&sig=<hmac_hex>",
+      "content_type": "audio/wav"
+    }
+  },
+  "websocket_events": {
+    "url": "wss://<host>/ws/session/{session_id}?token=<client_token>",
+    "server_to_mobile": [
+      {
+        "type": "connected",
+        "session_id": "default-session",
+        "server_time": 1765180000.0
+      },
+      {
+        "type": "device_status",
+        "device_id": "esp32-glasses-01",
+        "online": true,
+        "last_seen": 1765180000.0,
+        "rssi_dbm": -50
+      },
+      {
+        "type": "audio_ready",
+        "event_id": "evt_...",
+        "session_id": "default-session",
+        "device_id": "esp32-glasses-01",
+        "priority": 0,
+        "interrupt": true,
+        "risk_score": 100.0,
+        "roman_urdu": "Ruk jayein, bilkul samne banda hai.",
+        "urdu_tts": "رک جائیں، بالکل سامنے بندہ ہے۔",
+        "audio_id": "aud_...",
+        "audio_url": "https://<host>/api/audio/aud_...?exp=...&sig=...",
+        "audio_duration_s": 1.75,
+        "created_at": 1765180000.0
+      },
+      {
+        "type": "pong",
+        "server_time": 1765180000.0
+      }
+    ],
+    "mobile_to_server": [
+      { "type": "ping" },
+      { "type": "ack", "event_id": "evt_..." }
+    ]
+  }
+}

@@ -1,0 +1,1 @@
+"""BlindAssist Cloud Backend package."""

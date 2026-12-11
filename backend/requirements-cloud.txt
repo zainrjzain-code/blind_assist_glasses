@@ -1,0 +1,16 @@
+# BlindAssist Cloud Backend Python Dependencies (Linux / Docker / Cloud)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.9
+websockets>=13.0
+pydantic>=2.9.0
+requests>=2.31.0
+pillow>=10.0.0
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+piper-tts>=1.2.0
+onnxruntime>=1.19.0
+
+# PyTorch + Ultralytics (for Docker / OCI Always Free 24GB / Cloudflare Tunnel hosts)
+# For 512MB RAM hosts like Render Free, install CPU-only torch wheel or use ONNX runtime.
+ultralytics>=8.3.0

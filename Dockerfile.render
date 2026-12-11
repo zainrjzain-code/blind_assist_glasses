@@ -1,0 +1,93 @@
+# BlindAssist 24/7 Cloud Backend — Ultra-Light Zero-PyTorch Multi-Stage Build for Render Free (512 MB RAM)
+# Stage 1 (Builder): Downloads BlindAssist trained models from free Hugging Face Model Hub
+#                    and exports YOLO11s + Pakistani UVH-26 to pure ONNX (320px).
+# Stage 2 (Runtime): ZERO PyTorch / ZERO Ultralytics — pure onnxruntime + Piper Urdu TTS (~260-340 MB RAM!).
+
+FROM python:3.11-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    YOLO_CONFIG_DIR=/tmp/Ultralytics
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libgl1 \
+    libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --upgrade pip && \
+    pip install --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision && \
+    pip install ultralytics>=8.3.0 onnx>=1.16.0
+
+WORKDIR /build
+RUN mkdir -p /build/models/onnx /build/models/piper
+
+# Download trained BlindAssist models from free public Hugging Face Model Hub
+ARG HF_MODEL_BASE="https://huggingface.co/Ammailah/blindassist-models/resolve/main"
+RUN curl -fsSL "${HF_MODEL_BASE}/yolo11s.pt" -o /build/yolo11s.pt && \
+    curl -fsSL "${HF_MODEL_BASE}/UVH-26-MV-YOLOv11-S.pt" -o /build/UVH-26-MV-YOLOv11-S.pt && \
+    curl -fsSL "${HF_MODEL_BASE}/piper/ur_PK-fasih-medium-model.onnx" -o /build/models/piper/ur_PK-fasih-medium-model.onnx && \
+    curl -fsSL "${HF_MODEL_BASE}/piper/ur_PK-fasih-medium-model.onnx.json" -o /build/models/piper/ur_PK-fasih-medium-model.onnx.json
+
+# Export YOLO11s and Pakistani UVH-26 to pure ONNX (320px — fast & fits comfortably inside Render Free 512 MB RAM)
+COPY scripts/export_onnx_models.py /build/export_onnx_models.py
+RUN python /build/export_onnx_models.py
+
+
+# ============================================================
+# Stage 2: Ultra-Light Production Runtime (NO PyTorch / NO Ultralytics)
+# ============================================================
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=10000 \
+    BLINDASSIST_HOST=0.0.0.0 \
+    BLINDASSIST_CLOUD_MODE=1 \
+    BLINDASSIST_DATA_DIR=/tmp/blindassist_data \
+    BLINDASSIST_AI_RUNTIME=onnx \
+    BLINDASSIST_MODEL_ID=models/onnx/yolo11s_320.onnx \
+    BLINDASSIST_SPECIALIST_MODEL=models/onnx/uvh26_320.onnx \
+    BLINDASSIST_IMGSZ=320 \
+    BLINDASSIST_CONF=0.35 \
+    BLINDASSIST_RATE_LIMIT_MAX_REQ=120 \
+    BLINDASSIST_RATE_LIMIT_WINDOW_S=60 \
+    OMP_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    espeak-ng \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY backend/requirements-render.txt /app/backend/requirements-render.txt
+RUN pip install --upgrade pip && \
+    pip install -r /app/backend/requirements-render.txt
+
+# Copy BlindAssist source code (reusing existing AI pipeline + Urdu Piper TTS)
+COPY audio/ /app/audio/
+COPY camera/ /app/camera/
+COPY config/ /app/config/
+COPY detection/ /app/detection/
+COPY intelligence/ /app/intelligence/
+COPY utils/ /app/utils/
+COPY backend/ /app/backend/
+COPY shared/ /app/shared/
+
+# Copy ONLY exported ONNX models + Pakistani Urdu Piper voice from builder stage
+COPY --from=builder /build/models/onnx/ /app/models/onnx/
+COPY --from=builder /build/models/piper/ /app/models/piper/
+
+RUN mkdir -p /tmp/blindassist_data
+
+EXPOSE 10000
+
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD python -c "import os, urllib.request; p=os.environ.get('PORT','10000'); urllib.request.urlopen(f'http://127.0.0.1:{p}/health', timeout=3)"
+
+CMD ["sh", "-c", "uvicorn backend.api.app:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1"]
