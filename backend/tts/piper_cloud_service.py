@@ -69,14 +69,53 @@ class CloudPiperTTSService:
         if self.mock_mode:
             self.active_backend = "mock-wav (test)"
             return self.active_backend
-        model_path, _cfg_path = validate_piper_files(self.piper_model_path)
-        from piper.voice import PiperVoice
+        try:
+            model_path, _cfg_path = validate_piper_files(self.piper_model_path)
+            from piper.voice import PiperVoice
 
-        with self._lock:
-            self._voice = PiperVoice.load(str(model_path))
-        self.active_backend = f"piper-offline ({model_path.stem})"
-        log.info("Cloud TTS loaded existing Piper voice: %s", model_path.name)
-        return self.active_backend
+            with self._lock:
+                self._voice = PiperVoice.load(str(model_path))
+            self.active_backend = f"piper-offline ({model_path.stem})"
+            log.info("Cloud TTS loaded existing Piper voice: %s", model_path.name)
+            return self.active_backend
+        except Exception as exc:
+            # Serverless fallback (e.g. Vercel Hobby without espeak-ng): Microsoft Pakistani Urdu Neural voice
+            try:
+                import edge_tts  # noqa: F401
+
+                self._voice = "edge-tts"
+                self.active_backend = "edge-tts (ur-PK-AsadNeural)"
+                log.info("Piper unavailable (%s); using cloud Pakistani Urdu voice: ur-PK-AsadNeural", exc)
+                return self.active_backend
+            except Exception:
+                raise exc
+
+    def _synthesize_edge_tts_mp3(self, urdu_text: str) -> Tuple[bytes, Dict[str, float]]:
+        import asyncio
+        import edge_tts
+
+        async def _gen() -> bytes:
+            comm = edge_tts.Communicate(urdu_text, voice="ur-PK-AsadNeural", rate="+6%")
+            chunks = []
+            async for chunk in comm.stream():
+                if chunk.get("type") == "audio":
+                    chunks.append(chunk["data"])
+            return b"".join(chunks)
+
+        # Safe inside both sync threadpools and running event loops
+        try:
+            asyncio.get_running_loop()
+            import concurrent.futures
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                mp3_bytes = pool.submit(lambda: asyncio.run(_gen())).result(timeout=15)
+        except RuntimeError:
+            mp3_bytes = asyncio.run(_gen())
+
+        if not mp3_bytes or len(mp3_bytes) < 200:
+            raise RuntimeError("edge-tts returned empty audio")
+        est_dur = round(max(0.8, len(mp3_bytes) / 6000.0), 3)
+        return mp3_bytes, {"duration_s": est_dur}
 
     def _synthesize_mock_wav(self, urdu_text: str) -> Tuple[bytes, Dict[str, float]]:
         import numpy as np
@@ -116,8 +155,11 @@ class CloudPiperTTSService:
 
         if cached_path.is_file() and cached_path.stat().st_size > 200:
             wav_bytes = cached_path.read_bytes()
-            with wave.open(io.BytesIO(wav_bytes), "rb") as rf:
-                dur_s = rf.getnframes() / float(rf.getframerate() or 22050)
+            if wav_bytes[:4] == b"RIFF":
+                with wave.open(io.BytesIO(wav_bytes), "rb") as rf:
+                    dur_s = rf.getnframes() / float(rf.getframerate() or 22050)
+            else:
+                dur_s = max(0.8, len(wav_bytes) / 6000.0)
             return SynthesizedClip(
                 wav_bytes=wav_bytes,
                 duration_s=round(dur_s, 3),
@@ -131,51 +173,54 @@ class CloudPiperTTSService:
         else:
             if self._voice is None:
                 self.load()
-            raw_buf = io.BytesIO()
-            syn_cfg = None
-            try:
-                from piper.config import SynthesisConfig
-
-                syn_cfg = SynthesisConfig(
-                    length_scale=0.95,
-                    noise_scale=0.55,
-                    noise_w_scale=0.75,
-                    normalize_audio=True,
-                    volume=1.0,
-                )
-            except Exception:
+            if self._voice == "edge-tts":
+                wav_bytes, metrics = self._synthesize_edge_tts_mp3(tuned)
+            else:
+                raw_buf = io.BytesIO()
                 syn_cfg = None
+                try:
+                    from piper.config import SynthesisConfig
 
-            with self._lock:
-                with wave.open(raw_buf, "wb") as wf:
-                    if hasattr(self._voice, "synthesize_wav"):
-                        if syn_cfg is not None:
-                            self._voice.synthesize_wav(tuned, wf, syn_config=syn_cfg)
+                    syn_cfg = SynthesisConfig(
+                        length_scale=0.95,
+                        noise_scale=0.55,
+                        noise_w_scale=0.75,
+                        normalize_audio=True,
+                        volume=1.0,
+                    )
+                except Exception:
+                    syn_cfg = None
+
+                with self._lock:
+                    with wave.open(raw_buf, "wb") as wf:
+                        if hasattr(self._voice, "synthesize_wav"):
+                            if syn_cfg is not None:
+                                self._voice.synthesize_wav(tuned, wf, syn_config=syn_cfg)
+                            else:
+                                self._voice.synthesize_wav(tuned, wf)
                         else:
-                            self._voice.synthesize_wav(tuned, wf)
-                    else:
-                        self._voice.synthesize(tuned, wf)
+                            self._voice.synthesize(tuned, wf)
 
-            raw_buf.seek(0)
-            with wave.open(raw_buf, "rb") as rf:
-                sr = rf.getframerate() or 22050
-                sw = rf.getsampwidth() or 2
-                ch = rf.getnchannels() or 1
-                raw_pcm = rf.readframes(rf.getnframes())
+                raw_buf.seek(0)
+                with wave.open(raw_buf, "rb") as rf:
+                    sr = rf.getframerate() or 22050
+                    sw = rf.getsampwidth() or 2
+                    ch = rf.getnchannels() or 1
+                    raw_pcm = rf.readframes(rf.getnframes())
 
-            mastered_pcm, metrics = master_speech_pcm(
-                raw_pcm,
-                sample_rate=sr,
-                target_rms_dbfs=self.target_rms_dbfs,
-                peak_cap=self.peak_cap,
-            )
-            out_buf = io.BytesIO()
-            with wave.open(out_buf, "wb") as out_wf:
-                out_wf.setnchannels(ch)
-                out_wf.setsampwidth(sw)
-                out_wf.setframerate(sr)
-                out_wf.writeframes(mastered_pcm)
-            wav_bytes = out_buf.getvalue()
+                mastered_pcm, metrics = master_speech_pcm(
+                    raw_pcm,
+                    sample_rate=sr,
+                    target_rms_dbfs=self.target_rms_dbfs,
+                    peak_cap=self.peak_cap,
+                )
+                out_buf = io.BytesIO()
+                with wave.open(out_buf, "wb") as out_wf:
+                    out_wf.setnchannels(ch)
+                    out_wf.setsampwidth(sw)
+                    out_wf.setframerate(sr)
+                    out_wf.writeframes(mastered_pcm)
+                wav_bytes = out_buf.getvalue()
 
         tmp = self.cache_dir / f"cloud_{cache_key}.tmp.wav"
         tmp.write_bytes(wav_bytes)

@@ -21,6 +21,7 @@ import requests
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 INCLUDE_DIRS = [
+    "api",
     "audio",
     "backend",
     "camera",
@@ -40,6 +41,8 @@ INCLUDE_ROOT_FILES = [
     "Dockerfile",
     "Dockerfile.render",
     "render.yaml",
+    "vercel.json",
+    "requirements.txt",
     ".env.example",
     ".gitignore",
     "README.md",

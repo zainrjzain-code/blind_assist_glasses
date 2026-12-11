@@ -463,6 +463,71 @@ PWA_HTML = """<!DOCTYPE html>
     } catch (e) {}
   }
 
+  let wsFailStreak = 0;
+  let pollTimer = null;
+  let lastFrameTs = 0;
+
+  async function pollCloudOnce() {
+    if (!active) return;
+    const sid = encodeURIComponent(document.getElementById('sessionId').value.trim() || 'default-session');
+    const tok = document.getElementById('clientToken').value.trim();
+    if (!tok) return;
+    try {
+      const q = lastEventId ? ('&since_event_id=' + encodeURIComponent(lastEventId)) : '';
+      const r = await fetch('/api/session/status?session_id=' + sid + q, {
+        headers: { 'Authorization': 'Bearer ' + tok }
+      });
+      if (r.status === 401) {
+        setPill('cloudPill', 'Cloud: Invalid Token', 'bad');
+        return;
+      }
+      if (!r.ok) return;
+      const data = await r.json();
+      setPill('cloudPill', 'Cloud: Connected (24/7 Live)', 'ok');
+      setPill('audioPill', muted ? 'Audio: Muted' : (playing ? 'Audio: Playing' : 'Audio: Ready'), muted ? 'warn' : 'ok');
+      const b = document.getElementById('readyBanner');
+      b.textContent = muted
+        ? 'Connected to 24/7 Cloud (MUTED).'
+        : 'SYSTEM READY — 24/7 Cloud Connected! Live ESP32-CAM frames & Urdu audio sync automatically.';
+      b.style.borderColor = muted ? '#854d0e' : '#166534';
+      updateDevices(data.devices || []);
+      if (data.latest_frame_ts && data.latest_frame_ts !== lastFrameTs && !webcamStream) {
+        lastFrameTs = data.latest_frame_ts;
+        const m = data.latest_frame_meta || {};
+        refreshAiFrame({
+          source: data.latest_frame_source || 'ESP32 Cloud',
+          detections_count: m.detections_count !== undefined ? m.detections_count : '?',
+          ai_ms: m.ai_ms !== undefined ? m.ai_ms : '?',
+        });
+      }
+      if (Array.isArray(data.recent_events) && data.recent_events.length > 0) {
+        if (!lastEventId) {
+          // On initial page load, mark older history seen and only play newest if < 15s old
+          const newest = data.recent_events[data.recent_events.length - 1];
+          data.recent_events.forEach((e) => { if (e.event_id) seen.add(e.event_id); });
+          lastEventId = newest.event_id || lastEventId;
+          if (newest.created_at && (Date.now() / 1000 - newest.created_at) < 15) {
+            seen.delete(newest.event_id);
+            handleAudioEvent(newest);
+          }
+        } else {
+          data.recent_events.forEach(handleAudioEvent);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function startCloudPolling() {
+    if (pollTimer) return;
+    addLog('Switched to 24/7 Serverless Cloud Live Sync (auto-polling).');
+    pollCloudOnce();
+    pollTimer = setInterval(pollCloudOnce, 1000);
+  }
+
+  function stopCloudPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
   function connectWS() {
     if (!active) return;
     const sid = encodeURIComponent(document.getElementById('sessionId').value.trim() || 'default-session');
@@ -475,6 +540,8 @@ PWA_HTML = """<!DOCTYPE html>
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws/session/${sid}?token=${tok}`);
     ws.onopen = () => {
+      wsFailStreak = 0;
+      stopCloudPolling();
       setPill('cloudPill', 'Cloud: Connected', 'ok');
       setPill('audioPill', muted ? 'Audio: Muted' : 'Audio: Ready', muted ? 'warn' : 'ok');
       updateReadyBanner();
@@ -515,9 +582,15 @@ PWA_HTML = """<!DOCTYPE html>
       clearInterval(pingTimer);
       if (ev.code === 4401) {
         active = false;
+        stopCloudPolling();
         setPill('cloudPill', 'Cloud: Invalid Token (4401)', 'bad');
         addLog('Authentication rejected — check Mobile Client Token.');
         updateReadyBanner();
+        return;
+      }
+      wsFailStreak += 1;
+      if (active && wsFailStreak >= 2) {
+        startCloudPolling();
         return;
       }
       setPill('cloudPill', active ? 'Cloud: Reconnecting...' : 'Cloud: Stopped', active ? 'warn' : 'bad');
@@ -550,6 +623,7 @@ PWA_HTML = """<!DOCTYPE html>
   function stopSession() {
     stopWebcam();
     stopEsp32Bridge();
+    stopCloudPolling();
     active = false;
     clearInterval(pingTimer);
     if (ws) { try { ws.close(); } catch (e) {} ws = null; }
@@ -1279,6 +1353,9 @@ def create_app(config: Optional[CloudConfig] = None) -> FastAPI:
         sid = validate_safe_id(session_id, "session_id")
         devices = store.get_session_devices(sid)
         events = store.get_recent_events(sid, limit=10, since_event_id=since_event_id)
+        lf = latest_frames.get(sid) or {}
+        st = session_streams.get(sid)
+        _, _, st_meta = st.get_latest() if st is not None else (None, 0, {})
         return {
             "status": "ok",
             "session_id": sid,
@@ -1286,6 +1363,9 @@ def create_app(config: Optional[CloudConfig] = None) -> FastAPI:
             "any_device_online": any(d["online"] for d in devices),
             "devices": devices,
             "recent_events": events,
+            "latest_frame_ts": lf.get("ts", 0),
+            "latest_frame_source": lf.get("source", ""),
+            "latest_frame_meta": st_meta,
             "server_time": round(time.time(), 2),
         }
 
@@ -1304,10 +1384,17 @@ def create_app(config: Optional[CloudConfig] = None) -> FastAPI:
         rec = store.get_audio_record(aid)
         if rec is None or rec.session_id != sid:
             raise HTTPException(status_code=404, detail="Audio clip expired or not found")
+        head = b""
+        try:
+            with open(rec.file_path, "rb") as fp:
+                head = fp.read(4)
+        except Exception:
+            pass
+        is_wav = (head == b"RIFF")
         return FileResponse(
             path=str(rec.file_path),
-            media_type="audio/wav",
-            filename=f"{aid}.wav",
+            media_type="audio/wav" if is_wav else "audio/mpeg",
+            filename=f"{aid}.{'wav' if is_wav else 'mp3'}",
             headers={"Cache-Control": f"private, max-age={cfg.audio_ttl_s}"},
         )
 
