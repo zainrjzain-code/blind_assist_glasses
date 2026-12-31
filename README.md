@@ -1,7 +1,16 @@
-# BlindAssist — ESP32-CAM Assistive Vision Prototype (v7.2)
+# BlindAssist | ESP32 CAM Assistive Vision & Offline Urdu Guidance (v7.2)
+
+![ESP32 CAM](https://img.shields.io/badge/Hardware-ESP32_CAM_OV2640-E7352C?style=flat-square&logo=espressif&logoColor=white)
+![YOLOv8 Worldv2](https://img.shields.io/badge/Vision-YOLOv8s_Worldv2-00D8FF?style=flat-square&logo=opencv&logoColor=040B16)
+![Offline Urdu TTS](https://img.shields.io/badge/Audio-Piper_Offline_Urdu_TTS-10B981?style=flat-square)
+![FastAPI & Mobile](https://img.shields.io/badge/Cloud_%26_Mobile-FastAPI_%2B_Expo_Android-009688?style=flat-square&logo=fastapi&logoColor=white)
+
+![BlindAssist Scene Graph Detection and Roman Urdu Guidance](screenshots/scene_graph_detection.jpg)
+
+**Verified Demo Video (With Offline Piper Urdu Voice):** [Watch `media/blind_assist_demo.mp4`](media/blind_assist_demo.mp4)
 
 > [!CAUTION]
-> **Experimental Assistive Prototype — Safety Notice:**
+> **Experimental Assistive Prototype | Safety Notice:**
 > BlindAssist is **NOT** a certified medical or mobility device and must **NEVER** replace a white cane, guide dog, or trained orientation & mobility (O&M) skills. All real-world walking tests must be performed **only in controlled areas with a sighted supervisor**.
 
 ## Architecture Split (Hardware Reality)
@@ -33,7 +42,7 @@
 
 ## Quick Start
 
-1. **First-run verification (muted, video-only — recommended):**
+1. **First-run verification (muted, video-only | recommended):**
    ```powershell
    .\run_blindassist.ps1 -Ip <ESP32_IP> -StartMuted
    ```
@@ -50,7 +59,7 @@
 ## ESP32-CAM Firmware Setup (`firmware/esp32_camera/`)
 
 1. Copy `firmware/esp32_camera/secrets.h.example` to `firmware/esp32_camera/secrets.h` (gitignored) and set `WIFI_SSID`, `WIFI_PASSWORD`, and `OTA_PASSWORD`.
-2. Flash `esp32_camera.ino` (v1.3 — non-blocking `/stream`, fixed `fb->len` copy before return, password-protected OTA, no wildcard CORS) via USB once; future updates can run over Wi-Fi OTA.
+2. Flash `esp32_camera.ino` (v1.3 | non-blocking `/stream`, fixed `fb->len` copy before return, password-protected OTA, no wildcard CORS) via USB once; future updates can run over Wi-Fi OTA.
 3. **Network Security Note:** The ESP32 HTTP endpoints (`/stream`, `/capture`, `/status`, `/set_resolution`, `/sensor`) are unauthenticated on the local LAN. Use only on a trusted private Wi-Fi network/hotspot, never on public Wi-Fi.
 
 ---
@@ -64,7 +73,7 @@ ESP32-CAM (Wi-Fi / HTTPS)
    -> FastAPI Cloud Backend (backend/)
    -> Existing AI Vision + Piper Urdu TTS (WAV)
    -> Signed WAV Audio URL + Real-Time WebSocket Event
-   -> Android Companion App (mobile/android_app/ — React Native Expo)
+   -> Android Companion App (mobile/android_app/ | React Native Expo)
    -> Phone's Connected Bluetooth Headphones
 ```
 
